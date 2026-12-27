@@ -84,6 +84,7 @@ class UploadResult:
     size: int = 0
     error: Optional[str] = None
     url: Optional[str] = None
+    extra: Optional[dict] = None
 
 
 @dataclass
@@ -246,19 +247,36 @@ class ToDusHelper:
         except Exception as e:
             return UploadResult(success=False, size=size, error=str(e))
 
+        # ─── Envolver progress_callback con cancel_event ───
+        cb = progress_callback
+        if cancel_event is not None:
+            _user_cb = progress_callback
+            def _guarded_cb(uploaded, total):
+                if cancel_event.is_set():
+                    raise UploadCancelled("Subida cancelada por el usuario")
+                if _user_cb:
+                    _user_cb(uploaded, total)
+            cb = _guarded_cb
+
         try:
             url = client.upload_file(
                 data,
                 file_type=FileType.FILE,
                 file_name=filename,
                 timeout=600,
+                progress_callback=cb,
             )
+        except UploadCancelled:
+            return UploadResult(success=False, size=size, error="cancelado")
         except Exception as e:
             return UploadResult(success=False, size=size, error=str(e))
 
         if cancel_event is not None and cancel_event.is_set():
             return UploadResult(success=False, size=size, error="cancelado")
 
+        # ─── Publicar en canal ───
+        channel_msg_id = ""
+        channel_jid = ""
         try:
             self._ensure_todus_channel(client)
             link = getattr(cfgmod, "TODUS_CHANNEL_LINK", "mi_canal2")
@@ -272,13 +290,31 @@ class ToDusHelper:
                 file_name=filename,
                 file_size=size,
             )
-            client.publish_to_channel(channel_jid, publ_xml)
+            channel_msg_id = client.publish_to_channel(channel_jid, publ_xml)
         except Exception as e:
             log.warning(f"[todus] fallo publicando en canal: {e}")
-            # La subida ya está hecha; devolvemos la URL igual.
 
-        return UploadResult(success=True, key=filename, size=size, error=None,
-                            url=url)
+        # ─── Extraer fecha y hash de la URL ───
+        # URL tipo: https://s3.todus.cu/todus/file/2026-12-27/e09/e09fdfc3...
+        url_date = ""
+        url_hash = ""
+        try:
+            m = re.search(r"/file/(\d{4}-\d{2}-\d{2})/([0-9a-f]+)/([0-9a-f]+)", url)
+            if m:
+                url_date = m.group(1)
+                url_hash = m.group(3)
+        except Exception:
+            pass
+
+        return UploadResult(
+            success=True, key=filename, size=size, error=None, url=url,
+            extra={
+                "channel_jid": channel_jid,
+                "channel_msg_id": channel_msg_id,
+                "url_date": url_date,
+                "url_hash": url_hash,
+            },
+        )
 
     # ─── Subida ───
     def upload_to_user(

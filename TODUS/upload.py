@@ -439,10 +439,30 @@ async def process_and_upload(
                     else ""
                 )
 
-                # ─── Enlace con name="..." si el host es 'todus' ───
+                # ─── Enlace con name="..." + info extra si el host es 'todus' ───
                 enlace_line = share.url
+                todus_info_lines = ""
                 if active_host == "todus":
                     enlace_line = f'{share.url}\nname="{shown_name}"'
+                    extra = getattr(result, "extra", None) or {}
+                    info_parts = []
+                    if extra.get("channel_jid"):
+                        info_parts.append(
+                            f"📢 Canal: `{extra['channel_jid']}`"
+                        )
+                    if extra.get("channel_msg_id"):
+                        info_parts.append(
+                            f"🆔 Msg ID: `{extra['channel_msg_id']}`"
+                        )
+                    if extra.get("url_date"):
+                        info_parts.append(
+                            f"📅 Fecha: `{extra['url_date']}`"
+                        )
+                    if extra.get("url_hash"):
+                        h = extra["url_hash"]
+                        info_parts.append(f"🔑 Hash: `{h[:16]}…`")
+                    if info_parts:
+                        todus_info_lines = "\n".join(info_parts) + "\n"
 
                 caption = (
                     f"✅ "
@@ -452,7 +472,8 @@ async def process_and_upload(
                     f"🌐 Host: `{active_host}`\n"
                     f"📁 Ruta: `{todus.bot_prefix}/tg_{user_id}/`\n"
                     f"📊 Cuota hoy: {quota_text}\n"
-                    f"{resupload_line}\n"
+                    f"{resupload_line}"
+                    f"{todus_info_lines}\n"
                     f"🔗 Enlace:\n{enlace_line}\n\n"
                     f"_Copia local guardada — usa 🔄 Resubir "
                     f"si el archivo desaparece._"

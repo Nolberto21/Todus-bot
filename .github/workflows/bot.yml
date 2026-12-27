@@ -24,20 +24,7 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
           cache-dependency-path: TODUS/requirements.txt
-
-      # ─── RESTAURAR DB + CONFIG DESDE CACHÉ ───
-      - name: Restaurar DB y config desde caché
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            TODUS/users.db
-            TODUS/users.db-wal
-            TODUS/users.db-shm
-            TODUS/config.ini
-          key: todus-state
-          restore-keys: |
-            todus-state-
-
+          
       - name: Instalar dependencias
         run: |
           python -m pip install --upgrade pip
@@ -55,15 +42,3 @@ jobs:
         run: |
           cd TODUS
           python bot.py
-
-      # ─── GUARDAR DB + CONFIG EN CACHÉ (siempre) ───
-      - name: Guardar DB y config en caché
-        if: always() && hashFiles('TODUS/users.db') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            TODUS/users.db
-            TODUS/users.db-wal
-            TODUS/users.db-shm
-            TODUS/config.ini
-          key: todus-state-${{ github.run_id }}-${{ github.run_attempt }}

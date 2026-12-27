@@ -267,7 +267,7 @@ def register_commands(app):
                 f"Uso:\n"
                 f"• `/host stream` — sube a `{todus.stream_base}`\n"
                 f"• `/host stickers` — sube a `{todus.stickers_base}`\n\n"
-                f"• `todus`    → `https://s3.todus.cu/todus` (canal XMPP)\n\n"
+                f"• `/host todus`    — sube a `https://s3.todus.cu/todus` (canal XMPP)\n\n"
                 f"_Los archivos nuevos y los enlaces generados usan el host activo._")
             return
 

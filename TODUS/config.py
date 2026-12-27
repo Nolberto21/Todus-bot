@@ -46,11 +46,11 @@ BOT_NAME = cfg.get("Bot", "bot_name", fallback="ToDus S3 Cloud")
 DAILY_QUOTA_BYTES = cfg.getint("Bot", "daily_quota_mb", fallback=0) * 1024 * 1024
 MAX_FILE_BYTES    = cfg.getint("Bot", "max_file_size_mb", fallback=2048) * 1024 * 1024
 
-AUTO_RECOVERY_ENABLED  = cfg.getboolean("Bot", "auto_recovery_enabled", fallback=True)
+AUTO_RECOVERY_ENABLED  = cfg.getboolean("Bot", "auto_recovery_enabled", fallback=False)
 AUTO_RECOVERY_INTERVAL = cfg.getint("Bot", "auto_recovery_interval_minutes", fallback=60) * 60
 
 NAMESPACE_PREFIX  = cfg.get("ToDus", "namespace_prefix",  fallback="nc")
-DEFAULT_HOST      = cfg.get("ToDus", "default_host",      fallback="stickers").lower()
+DEFAULT_HOST      = cfg.get("ToDus", "default_host",      fallback="todus").lower()
 STICKERS_BASE_URL = cfg.get("ToDus", "stickers_base_url", fallback="https://stickers.todus.cu").rstrip("/")
 STREAM_BASE_URL   = cfg.get("ToDus", "stream_base_url",   fallback="https://s3.todus.cu/stream").rstrip("/")
 

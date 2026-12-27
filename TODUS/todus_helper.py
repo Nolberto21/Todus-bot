@@ -10,6 +10,9 @@ solo sube y devuelve la URL (no soporta delete/list).
 
 Estructura de archivos (igual para stickers/stream):
     {root_prefix}/tg_{user_id}/{archivo}
+
+Este módulo NO importa `config`. Toda la configuración (incluida la del host
+`todus`/XMPP) se recibe por el constructor.
 """
 
 import re
@@ -107,6 +110,14 @@ class ToDusHelper:
         stickers_base_url: str = DEFAULT_STICKERS_URL,
         stream_base_url: str = DEFAULT_STREAM_URL,
         root_prefix: str = "public/todus",
+        # ── ToDus XMPP (host 'todus') ──
+        todus_phone: str = "",
+        todus_password: str = "",
+        todus_channel_name: str = "Mi_Canal2",
+        todus_channel_link: str = "mi_canal2",
+        todus_channel_desc: str = "Canal de prueba",
+        todus_channel_public: int = 1,
+        todus_channel_caption: str = "",
     ):
         self.max_file_size_mb = max_file_size_mb
         self.default_host = (default_host or self.HOST_STICKERS).lower()
@@ -122,6 +133,15 @@ class ToDusHelper:
         # Un cliente por endpoint
         self._s3_stickers = S3Client(base_url=self.stickers_base)
         self._s3_stream = S3Client(base_url=self.stream_base)
+
+        # ── Configuración ToDus XMPP (host 'todus') ──
+        self.todus_phone = todus_phone or ""
+        self.todus_password = todus_password or ""
+        self.todus_channel_name = todus_channel_name or "Mi_Canal2"
+        self.todus_channel_link = todus_channel_link or "mi_canal2"
+        self.todus_channel_desc = todus_channel_desc or "Canal de prueba"
+        self.todus_channel_public = int(todus_channel_public or 1)
+        self.todus_channel_caption = todus_channel_caption or ""
 
         # Cliente XMPP ToDus (lazy: se loguea en la primera subida)
         self._todus_client = None
@@ -167,9 +187,8 @@ class ToDusHelper:
                 "Instálalo para usar el host 'todus'."
             )
         if self._todus_client is None:
-            import config as cfgmod
-            phone = getattr(cfgmod, "TODUS_PHONE", "")
-            password = getattr(cfgmod, "TODUS_PASSWORD", "")
+            phone = self.todus_phone
+            password = self.todus_password
             if not phone or not password:
                 raise RuntimeError(
                     "Faltan TODUS_PHONE / TODUS_PASSWORD "
@@ -214,22 +233,20 @@ class ToDusHelper:
     def _ensure_todus_channel(self, client):
         if self._todus_channel_ready:
             return
-        import config as cfgmod
-        link = getattr(cfgmod, "TODUS_CHANNEL_LINK", "mi_canal2")
+        link = self.todus_channel_link
         if self._todus_channel_exists(client, link):
             self._todus_channel_ready = True
             return
         client.create_channel(
-            name=getattr(cfgmod, "TODUS_CHANNEL_NAME", "Mi_Canal2"),
+            name=self.todus_channel_name,
             link=link,
-            public=getattr(cfgmod, "TODUS_CHANNEL_PUBLIC", 1),
-            desc=getattr(cfgmod, "TODUS_CHANNEL_DESC", "Canal de prueba"),
+            public=self.todus_channel_public,
+            desc=self.todus_channel_desc,
         )
         self._todus_channel_ready = True
 
     def _upload_todus(self, local_path: str, original_name: str,
                       progress_callback=None, cancel_event=None) -> UploadResult:
-        import config as cfgmod
         size = os.path.getsize(local_path)
         filename = _sanitize_filename(original_name)
 
@@ -279,9 +296,9 @@ class ToDusHelper:
         channel_jid = ""
         try:
             self._ensure_todus_channel(client)
-            link = getattr(cfgmod, "TODUS_CHANNEL_LINK", "mi_canal2")
+            link = self.todus_channel_link
             channel_jid = link if "@" in link else f"{link}@ch.todus.cu"
-            caption = getattr(cfgmod, "TODUS_CHANNEL_CAPTION", "") or filename
+            caption = self.todus_channel_caption or filename
             publ_xml = private_file_message(
                 to=channel_jid,
                 url=url,

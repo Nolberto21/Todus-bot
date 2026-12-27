@@ -474,7 +474,7 @@ async def process_and_upload(
                     f"📊 Cuota hoy: {quota_text}\n"
                     f"{resupload_line}"
                     f"{todus_info_lines}\n"
-                    f"🔗 Enlace:\n{enlace_line}\n\n"
+                    f"🔗 Enlace:\n`{enlace_line}`\n\n"
                     f"_Copia local guardada — usa 🔄 Resubir "
                     f"si el archivo desaparece._"
                 )

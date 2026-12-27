@@ -68,6 +68,11 @@ def _extract_owner_uid(key: str):
     return None
 
 
+def _todus_host_active() -> bool:
+    """True si el host activo es 'todus' (XMPP), que no soporta delete/list."""
+    return (todus.default_host or "").lower() == "todus"
+
+
 class _MsgProxy:
     """Proxy que envuelve un Message pero permite override del from_user (para callbacks)."""
     def __init__(self, real_msg, from_user):
@@ -91,6 +96,10 @@ async def _todus_delete_with_timeout(user_id: int, key: str,
                                       full_key: str = None,
                                       host: str = None,
                                       timeout: int = _TODUS_TIMEOUT) -> bool:
+    # El host 'todus' (XMPP) no soporta delete: no intentamos borrar en nube.
+    if _todus_host_active():
+        return False
+
     async def _do():
         try:
             if full_key:
@@ -553,20 +562,27 @@ def register_callbacks(app):
 
                 # ─── PASO 3: NUBE ───
                 cloud_ok = False
-                try:
-                    fname = entry["url"].rstrip("/").split("/")[-1]
-                    cloud_ok = await _todus_delete_with_timeout(
-                        entry["user_id"], fname)
-                except Exception:
-                    cloud_ok = False
+                cloud_skipped = _todus_host_active()
+                if not cloud_skipped:
+                    try:
+                        fname = entry["url"].rstrip("/").split("/")[-1]
+                        cloud_ok = await _todus_delete_with_timeout(
+                            entry["user_id"], fname)
+                    except Exception:
+                        cloud_ok = False
+
+                if cloud_skipped:
+                    cloud_line = "3/3 Nube: ⏭️ omitido (host todus no soporta delete)"
+                else:
+                    cloud_line = f"3/3 Nube: {'✅' if cloud_ok else '❌ (no verificable)'}"
 
                 texto = (
-                    f"{'✅' if cloud_ok else '⚠️'} Eliminación finalizada.\n\n"
+                    f"{'✅' if (cloud_ok or cloud_skipped) else '⚠️'} Eliminación finalizada.\n\n"
                     f"📄 `{entry['file_name']}`\n"
                     f"📦 {format_size(entry['file_size'])}\n"
                     f"• 1/3 Local: {local_count} archivo(s)\n"
                     f"• 2/3 Historial: {'✅' if hist_ok else '❌'}\n"
-                    f"• 3/3 Nube: {'✅' if cloud_ok else '❌ (no verificable)'}\n\n"
+                    f"• {cloud_line}\n\n"
                     f"_La cuota diaria NO se devuelve._")
                 try:
                     await msg.edit_text(
@@ -642,6 +658,7 @@ def register_callbacks(app):
 
                     async def _background_delete_all():
                         try:
+                            todus_host = _todus_host_active()
                             bot_prefix = _full_bot_prefix().rstrip("/")
                             prefix_dir = bot_prefix + "/"
 
@@ -699,81 +716,88 @@ def register_callbacks(app):
                             failed = set()
                             rounds = 0
                             max_rounds = 10
+                            cloud_skipped = todus_host
 
-                            while rounds < max_rounds:
-                                rounds += 1
-                                found = set()
-                                list_errors = []
+                            if not cloud_skipped:
+                                while rounds < max_rounds:
+                                    rounds += 1
+                                    found = set()
+                                    list_errors = []
+                                    for host in ("stickers", "stream"):
+                                        client = todus._client_for(host)
+                                        try:
+                                            raw = await asyncio.wait_for(
+                                                _run_blocking(client.list, prefix=prefix_dir),
+                                                timeout=_TODUS_TIMEOUT)
+                                            if isinstance(raw, dict):
+                                                raw = raw.get("Contents") or raw.get("contents") or []
+                                            for item in raw or []:
+                                                key = item.get("Key") if isinstance(item, dict) else None
+                                                if key and key.startswith(prefix_dir) and not key.endswith("/"):
+                                                    found.add((host, key))
+                                        except Exception as e:
+                                            list_errors.append(f"{host}: {e}")
+
+                                    if not found:
+                                        if list_errors:
+                                            raise RuntimeError(
+                                                "No se pudo listar la nube: " + "; ".join(list_errors))
+                                        break
+
+                                    deleted_this_round = 0
+                                    failed = set()
+                                    for host, key in found:
+                                        try:
+                                            ok = await asyncio.wait_for(
+                                                _run_blocking(todus._client_for(host).delete, key),
+                                                timeout=_TODUS_TIMEOUT)
+                                        except Exception:
+                                            ok = False
+                                        if ok:
+                                            deleted_count += 1
+                                            deleted_this_round += 1
+
+                                    try:
+                                        await msg.edit_text(
+                                            f"🗑️ Limpieza completa...\n"
+                                            f"1/2 Local: {local_count} archivo(s)\n"
+                                            f"2/2 Nube — Ronda {rounds}/{max_rounds}\n"
+                                            f"✅ Nube eliminados: {deleted_count}\n"
+                                            f"⚠️ Pendientes en esta ronda: {len(found) - deleted_this_round}")
+                                    except Exception:
+                                        pass
+
+                                    if deleted_this_round == 0:
+                                        failed = found
+                                        break
+
+                                # Comprobación final de la nube
+                                remaining = set(failed)
                                 for host in ("stickers", "stream"):
-                                    client = todus._client_for(host)
                                     try:
                                         raw = await asyncio.wait_for(
-                                            _run_blocking(client.list, prefix=prefix_dir),
+                                            _run_blocking(todus._client_for(host).list, prefix=prefix_dir),
                                             timeout=_TODUS_TIMEOUT)
                                         if isinstance(raw, dict):
                                             raw = raw.get("Contents") or raw.get("contents") or []
                                         for item in raw or []:
                                             key = item.get("Key") if isinstance(item, dict) else None
                                             if key and key.startswith(prefix_dir) and not key.endswith("/"):
-                                                found.add((host, key))
-                                    except Exception as e:
-                                        list_errors.append(f"{host}: {e}")
-
-                                if not found:
-                                    if list_errors:
-                                        raise RuntimeError(
-                                            "No se pudo listar la nube: " + "; ".join(list_errors))
-                                    break
-
-                                deleted_this_round = 0
-                                failed = set()
-                                for host, key in found:
-                                    try:
-                                        ok = await asyncio.wait_for(
-                                            _run_blocking(todus._client_for(host).delete, key),
-                                            timeout=_TODUS_TIMEOUT)
+                                                remaining.add((host, key))
                                     except Exception:
-                                        ok = False
-                                    if ok:
-                                        deleted_count += 1
-                                        deleted_this_round += 1
-
-                                try:
-                                    await msg.edit_text(
-                                        f"🗑️ Limpieza completa...\n"
-                                        f"1/2 Local: {local_count} archivo(s)\n"
-                                        f"2/2 Nube — Ronda {rounds}/{max_rounds}\n"
-                                        f"✅ Nube eliminados: {deleted_count}\n"
-                                        f"⚠️ Pendientes en esta ronda: {len(found) - deleted_this_round}")
-                                except Exception:
-                                    pass
-
-                                if deleted_this_round == 0:
-                                    failed = found
-                                    break
-
-                            # Comprobación final de la nube
-                            remaining = set(failed)
-                            for host in ("stickers", "stream"):
-                                try:
-                                    raw = await asyncio.wait_for(
-                                        _run_blocking(todus._client_for(host).list, prefix=prefix_dir),
-                                        timeout=_TODUS_TIMEOUT)
-                                    if isinstance(raw, dict):
-                                        raw = raw.get("Contents") or raw.get("contents") or []
-                                    for item in raw or []:
-                                        key = item.get("Key") if isinstance(item, dict) else None
-                                        if key and key.startswith(prefix_dir) and not key.endswith("/"):
-                                            remaining.add((host, key))
-                                except Exception:
-                                    remaining.add((host, "<no se pudo verificar el listado>"))
+                                        remaining.add((host, "<no se pudo verificar el listado>"))
+                            else:
+                                remaining = set()
 
                             texto = (
                                 f"✅ Limpieza completa finalizada.\n"
                                 f"• Prefijo: `{prefix_dir}`\n"
-                                f"• 1/2 Local eliminados: {local_count}\n"
-                                f"• 2/2 Nube eliminados: {deleted_count}\n"
-                                f"• Historial: borrado (las cuotas NO se reiniciaron).\n")
+                                f"• 1/2 Local eliminados: {local_count}\n")
+                            if cloud_skipped:
+                                texto += "• 2/2 Nube: ⏭️ omitido (host todus no soporta delete)\n"
+                            else:
+                                texto += f"• 2/2 Nube eliminados: {deleted_count}\n"
+                            texto += "• Historial: borrado (las cuotas NO se reiniciaron).\n"
                             if remaining:
                                 texto += (
                                     f"⚠️ Quedan {len(remaining)} archivo(s) en la nube "
@@ -815,16 +839,21 @@ def register_callbacks(app):
 
             async def _background_delete_single():
                 success = False
-                for h in ("stickers", "stream"):
-                    client = todus._client_for(h)
-                    try:
-                        if await asyncio.wait_for(
-                                _run_blocking(client.delete, full_key),
-                                timeout=_TODUS_TIMEOUT):
-                            success = True
-                            break
-                    except Exception:
-                        continue
+                skipped_cloud = _todus_host_active()
+
+                if not skipped_cloud:
+                    for h in ("stickers", "stream"):
+                        client = todus._client_for(h)
+                        try:
+                            if await asyncio.wait_for(
+                                    _run_blocking(client.delete, full_key),
+                                    timeout=_TODUS_TIMEOUT):
+                                success = True
+                                break
+                        except Exception:
+                            continue
+                else:
+                    success = True  # nada que borrar en nube
 
                 if success:
                     CALLBACK_REGISTRY.pop(short_id, None)

@@ -600,12 +600,18 @@ def register_commands(app):
             "user_id": message.from_user.id,
         }
         root_prefix = _full_bot_prefix()
+        todus_host = (todus.default_host or "").lower() == "todus"
+        nube_line = (
+            "2️⃣ Nube: ⏭️ omitido (host todus no soporta delete)\n"
+            if todus_host else
+            "2️⃣ Nube (stickers + stream)\n"
+        )
         await message.reply(
             "⚠️ ¿Eliminar TODOS los archivos del bot?\n\n"
             f"Se borrará todo lo que esté bajo:\n`{root_prefix}`\n\n"
             "Orden de limpieza:\n"
             "1️⃣ Almacenamiento local\n"
-            "2️⃣ Nube (stickers + stream)\n\n"
+            f"{nube_line}\n"
             "Esto incluye archivos de TODOS los usuarios (tg_*), no solo los tuyos.\n\n"
             "⚠️ Esta acción NO se puede deshacer.",
             reply_markup=InlineKeyboardMarkup([

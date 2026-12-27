@@ -46,7 +46,7 @@ BOT_NAME = cfg.get("Bot", "bot_name", fallback="ToDus S3 Cloud")
 DAILY_QUOTA_BYTES = cfg.getint("Bot", "daily_quota_mb", fallback=0) * 1024 * 1024
 MAX_FILE_BYTES    = cfg.getint("Bot", "max_file_size_mb", fallback=2048) * 1024 * 1024
 
-AUTO_RECOVERY_ENABLED  = cfg.getboolean("Bot", "auto_recovery_enabled", fallback=False)
+AUTO_RECOVERY_ENABLED  = cfg.getboolean("Bot", "auto_recovery_enabled", fallback=True)
 AUTO_RECOVERY_INTERVAL = cfg.getint("Bot", "auto_recovery_interval_minutes", fallback=60) * 60
 
 NAMESPACE_PREFIX  = cfg.get("ToDus", "namespace_prefix",  fallback="nc")
@@ -92,6 +92,20 @@ def make_anonymous_name() -> str:
 
 os.makedirs(STORAGE_DIR, exist_ok=True)
 
+# ─── HOST TODUS (XMPP / channels) ───
+TODUS_PHONE = os.environ.get(
+    "TODUS_PHONE", cfg.get("ToDus", "todus_phone", fallback="")
+)
+TODUS_PASSWORD = os.environ.get(
+    "TODUS_PASSWORD", cfg.get("ToDus", "todus_password", fallback="")
+)
+
+TODUS_CHANNEL_NAME = cfg.get("ToDus", "todus_channel_name", fallback="Mi_Canal2")
+TODUS_CHANNEL_LINK = cfg.get("ToDus", "todus_channel_link", fallback="mi_canal2")
+TODUS_CHANNEL_DESC = cfg.get("ToDus", "todus_channel_desc", fallback="Canal de prueba")
+TODUS_CHANNEL_PUBLIC = cfg.getint("ToDus", "todus_channel_public", fallback=1)
+TODUS_CHANNEL_CAPTION = cfg.get("ToDus", "todus_channel_caption", fallback="")
+
 todus = ToDusHelper(
     namespace_prefix=NAMESPACE_PREFIX,
     max_file_size_mb=MAX_FILE_BYTES // (1024 * 1024),
@@ -99,6 +113,13 @@ todus = ToDusHelper(
     stickers_base_url=STICKERS_BASE_URL,
     stream_base_url=STREAM_BASE_URL,
     root_prefix=ROOT_PREFIX,
+    todus_phone=TODUS_PHONE,
+    todus_password=TODUS_PASSWORD,
+    todus_channel_name=TODUS_CHANNEL_NAME,
+    todus_channel_link=TODUS_CHANNEL_LINK,
+    todus_channel_desc=TODUS_CHANNEL_DESC,
+    todus_channel_public=TODUS_CHANNEL_PUBLIC,
+    todus_channel_caption=TODUS_CHANNEL_CAPTION,
 )
 
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -113,17 +134,3 @@ YOUTUBE_HEADERS    = {**DEFAULT_HEADERS, "Referer": "https://www.youtube.com/"}
 MEGA_HEADERS       = {**DEFAULT_HEADERS, "Referer": "https://mega.nz/"}
 
 USE_DESCRIPTION = True
-
-# ─── HOST TODUS (XMPP / channels) ───
-TODUS_PHONE = os.environ.get(
-    "TODUS_PHONE", cfg.get("ToDus", "todus_phone", fallback="")
-)
-TODUS_PASSWORD = os.environ.get(
-    "TODUS_PASSWORD", cfg.get("ToDus", "todus_password", fallback="")
-)
-
-TODUS_CHANNEL_NAME = cfg.get("ToDus", "todus_channel_name", fallback="Mi_Canal2")
-TODUS_CHANNEL_LINK = cfg.get("ToDus", "todus_channel_link", fallback="mi_canal2")
-TODUS_CHANNEL_DESC = cfg.get("ToDus", "todus_channel_desc", fallback="Canal de prueba")
-TODUS_CHANNEL_PUBLIC = cfg.getint("ToDus", "todus_channel_public", fallback=1)
-TODUS_CHANNEL_CAPTION = cfg.get("ToDus", "todus_channel_caption", fallback="")

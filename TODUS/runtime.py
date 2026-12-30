@@ -1,30 +1,120 @@
 """
-runtime.py — Arranque/parada del bot en un hilo separado.
+runtime.py — Arranque/parada del bot + flujo de SMS login.
 """
 import asyncio
 import threading
 import time
 
-from pyrogram import Client
+from pyrogram import Client, filters
+from pyrogram.types import Message
 
-from config import API_ID, API_HASH, BOT_TOKEN
+from config import API_ID, API_HASH, BOT_TOKEN, ADMIN_ID, todus, is_admin
 from commands import register_commands
 from downloads import register_downloads
 from callbacks import register_callbacks
 from recovery import run_recovery_loop, start_default_sync_tasks
 from sync import register_sync_commands
+from state import SMS_FLOW
 
 
 _app_instance = None
+_bot_loop = None
+
+
+def _register_sms_handler(app):
+    """
+    Handler que intercepta mensajes de texto del ADMIN
+    cuando el flujo SMS está activo.
+    """
+
+    @app.on_message(filters.text & filters.private & filters.user([ADMIN_ID]))
+    async def sms_handler(client, message: Message):
+        if not SMS_FLOW.get("active"):
+            return
+        text = (message.text or "").strip()
+        if not (len(text) == 6 and text.isdigit()):
+            await message.reply_text(
+                "⚠️ Esperando código de 6 dígitos.\n"
+                "Envía el código SMS o /cancel_sms para abortar."
+            )
+            return
+
+        await message.reply_text("📨 Código recibido. Registrando...")
+        try:
+            ok, info = todus.finish_sms(text)
+        except Exception as e:
+            await message.reply_text(f"❌ Error: {e}")
+            return
+
+        if ok:
+            SMS_FLOW["active"] = False
+            await message.reply_text(
+                "✅ ToDus autorizado correctamente.\n"
+                f"Token: `{info.get('token', '')[:32]}...`\n"
+                "El bot ya puede subir archivos."
+            )
+            print("[BOT] ✅ ToDus autorizado por SMS")
+        else:
+            await message.reply_text(f"❌ Código inválido: {info}")
+
+    @app.on_message(filters.command("cancel_sms") & filters.user([ADMIN_ID]))
+    async def cancel_sms(client, message: Message):
+        SMS_FLOW["active"] = False
+        await message.reply_text("✅ Flujo SMS cancelado.")
+
+
+async def _ensure_todus_ready(app):
+    """
+    Verifica el estado de ToDus. Si no hay token/passwd,
+    inicia el flujo de SMS con el admin.
+    Retorna True si ya está listo, False si necesita SMS.
+    """
+    if not ADMIN_ID:
+        print("[BOT] ❌ ADMIN_ID no configurado. No puedo pedir SMS.")
+        return False
+
+    ready = todus.ensure_session_soft()
+    if ready:
+        print("[BOT] ✅ ToDus ya está autorizado.")
+        return True
+
+    print("[BOT] ⚠ ToDus necesita autorización. Pidiendo SMS al admin...")
+    SMS_FLOW["active"] = True
+    SMS_FLOW["admin_id"] = ADMIN_ID
+    SMS_FLOW["phone"] = todus.todus_phone
+    SMS_FLOW["requested_at"] = time.time()
+    SMS_FLOW["resend_count"] = 0
+
+    ok, info = todus.request_sms()
+    if not ok:
+        print(f"[BOT] ❌ No se pudo enviar SMS: {info}")
+        SMS_FLOW["active"] = False
+        return False
+
+    try:
+        await app.send_message(
+            ADMIN_ID,
+            "🔐 **ToDus necesita autorización**\n\n"
+            f"📱 Número: `{todus.todus_phone}`\n"
+            "Se ha enviado un SMS con un código de 6 dígitos.\n\n"
+            "⚠️ **Pega el código aquí** (responde a este chat).\n\n"
+            "⏱ El código caduca en ~5 minutos.\n"
+            "Escribe /cancel_sms para abortar.",
+        )
+    except Exception as e:
+        print(f"[BOT] ❌ No pude enviar mensaje al admin: {e}")
+    print(f"[BOT] 📨 SMS enviado. Esperando código del admin {ADMIN_ID}...")
+    return False
 
 
 def iniciar_todus_bot():
     print("[INICIANDO] Bot de ToDus S3 (Kurigram) en hilo separado...")
 
     def run_bot():
-        global _app_instance
+        global _app_instance, _bot_loop
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        _bot_loop = loop
 
         try:
             _app_instance = Client(
@@ -41,12 +131,17 @@ def iniciar_todus_bot():
             register_sync_commands(_app_instance)
             register_downloads(_app_instance)
             register_callbacks(_app_instance)
+            _register_sms_handler(_app_instance)
 
             async def start_bot():
                 await _app_instance.start()
                 print("[OK] Bot de ToDus conectado y escuchando.")
 
-                # Conserva el proceso global configurado en config.ini.
+                ready = await _ensure_todus_ready(_app_instance)
+                if not ready:
+                    print("[BOT] ⏳ Bot en espera de SMS. "
+                          "El admin debe enviar el código.")
+
                 asyncio.create_task(run_recovery_loop(_app_instance))
                 await start_default_sync_tasks(_app_instance)
                 print("[OK] Loop global y sincronización predeterminada iniciados.")
@@ -75,11 +170,9 @@ def iniciar_todus_bot():
 def detener_todus_bot():
     global _app_instance
     print("[DETENIENDO] Bot de ToDus S3...")
-
     if _app_instance is None:
         print("[WARN] No hay instancia activa que detener.")
         return
-
     try:
         _app_instance.stop()
         print("[OK] Bot de ToDus S3 detenido.")

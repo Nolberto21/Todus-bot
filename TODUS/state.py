@@ -137,3 +137,13 @@ def _registrar_cancelacion(cancel_id: str) -> asyncio.Event:
 
 def _limpiar_cancelacion(cancel_id: str):
     CANCEL_EVENTS.pop(cancel_id, None)
+
+
+# ─── SMS FLOW (nuevo) ───
+SMS_FLOW = {
+    "active": False,
+    "admin_id": 0,
+    "phone": "",
+    "requested_at": 0.0,
+    "resend_count": 0,
+}

@@ -63,7 +63,7 @@ class ToDusHelper:
                  todus_channel_public=1,
                  todus_channel_caption="", **_ignored):
         self.max_file_size_mb = max_file_size_mb
-        self.default_host = self.HOST_TODUS          # ✅ self.HOST_TODUS
+        self.default_host = self.HOST_TODUS
         self.namespace_prefix = (namespace_prefix or "hi").strip("/") or "hi"
         self.bot_prefix = (root_prefix or "public/todus").strip("/")
         self.todus_phone = todus_phone or ""
@@ -95,40 +95,48 @@ class ToDusHelper:
     def _user_prefix(self, uploader_id):
         return f"{self.bot_prefix}/tg_{uploader_id}/"
 
-    # ── cliente todusx (lazy + fallback) ──
+    # ── cliente todusx (lazy) ──
     def _get_client(self):
         if not _TODUSX_AVAILABLE:
             raise RuntimeError("todusx no disponible")
         if self._client is None:
-            err = None
-            if self.todus_phone and self.todus_password:
-                try:
-                    self._client = ToDusClient.from_phone(
-                        self.todus_phone,
-                        passwd=self.todus_password,
-                        path=self.todus_credentials_path,
-                    )
-                except Exception as e:
-                    log.warning(f"[todus] from_phone falló: {e}")
-                    err = e
-                    self._client = None
-            if self._client is None:
-                self._client = ToDusClient.from_credentials(
-                    path=self.todus_credentials_path,
-                )
-            self._client.ensure_session()
-        else:
-            try:
-                self._client.ensure_session()
-            except Exception as e:
-                log.warning(f"[todus] ensure_session falló, reconectando: {e}")
-                try:
-                    self._client.close()
-                except Exception:
-                    pass
-                self._client = None
-                return self._get_client()
+            # Solo from_credentials: el SMS flow lo maneja el bot
+            self._client = ToDusClient.from_credentials(
+                path=self.todus_credentials_path,
+            )
+            # Rellenar username/phone si no están
+            if not self._client.store.username() and self.todus_phone:
+                self._client.store.data["username"] = self.todus_phone
+                self._client.store.data["phone"] = self.todus_phone
+                self._client.store.save()
+            # Si hay passwd en config y no en store, pasarlo
+            if self.todus_password and not self._client.store.passwd():
+                self._client.store.data["passwd"] = self.todus_password
+                self._client.store.save()
         return self._client
+
+    # ── SMS flow (para runtime.py) ──
+    def needs_sms(self) -> bool:
+        c = self._get_client()
+        return c.needs_sms()
+
+    def request_sms(self):
+        c = self._get_client()
+        return c.request_sms()
+
+    def finish_sms(self, code: str):
+        c = self._get_client()
+        return c.finish_sms(code)
+
+    def ensure_session_soft(self) -> bool:
+        """Intenta sesión sin lanzar. Retorna True si OK."""
+        try:
+            c = self._get_client()
+            xmpp = c.ensure_session()
+            return xmpp is not None
+        except Exception as e:
+            log.warning(f"[todus] ensure_session_soft falló: {e}")
+            return False
 
     # ── canal ──
     def _ensure_channel(self, client):
@@ -136,7 +144,7 @@ class ToDusHelper:
             return self._channel_jid
 
         link = self.todus_channel_link
-        channel_jid_fallback = f"{link}@ch"   # ✅ @ch
+        channel_jid_fallback = f"{link}@ch"
 
         try:
             channels = client.list_channels()
@@ -176,6 +184,17 @@ class ToDusHelper:
 
         if cancel_event is not None and cancel_event.is_set():
             return UploadResult(success=False, size=size, error="cancelado")
+
+        # Verificar sesión antes de subir
+        if not self.ensure_session_soft():
+            if self.needs_sms():
+                return UploadResult(
+                    success=False, size=size,
+                    error="Falta autorización de ToDus. "
+                          "Pide al admin que envíe el código SMS."
+                )
+            return UploadResult(success=False, size=size,
+                                error="No se pudo conectar a ToDus")
 
         try:
             client = self._get_client()

@@ -1,5 +1,5 @@
 # todusx/_session.py
-"""Persistencia de credenciales + token (JSON) con auto-refresh."""
+"""Persistencia de credenciales + token (JSON) con auto-refresh y SMS flow."""
 import json
 import os
 import time
@@ -11,9 +11,10 @@ class SessionStore:
     """
     Almacena:
       username, passwd (XMPP + REST), token, expire_time, phone, toDusId
-    Auto-renueva el token si expira, vía:
+
+    Auto-renueva el token si expira:
       1) login(username, passwd)
-      2) si falla, login_with_phone_only(username)
+      2) si no hay passwd → marca needs_sms=True y espera a que se lo pasen
     """
 
     def __init__(self, path: str = DEFAULT_PATH, auth=None, verbose=True):
@@ -21,6 +22,8 @@ class SessionStore:
         self.auth = auth
         self.verbose = verbose
         self.data = {}
+        self.needs_sms = False
+        self.sms_pending_phone = ""
         if os.path.exists(path):
             self._load()
 
@@ -75,38 +78,43 @@ class SessionStore:
         return bool(t) and (time.time() + margin < exp)
 
     def refresh_if_needed(self, margin=300):
-        """Renueva el token si está por expirar. Retorna True si OK."""
+        """
+        Renueva el token si está por expirar.
+        Retorna (True, None) si OK.
+        Retorna (False, "needs_sms") si falta passwd o login falló → hay que pedir SMS.
+        """
         if self.token_is_valid(margin):
-            return True
+            return True, None
+
         if not self.auth:
-            raise RuntimeError("SessionStore sin auth; pasa auth=ToDusAuth()")
+            return False, {"error": "SessionStore sin auth"}
+
         user = self.username()
         if not user:
-            raise RuntimeError("SessionStore sin username")
+            return False, {"error": "SessionStore sin username"}
 
-        # 1) login con passwd
         passwd = self.passwd()
-        if passwd:
-            res = self.auth.login(user, passwd)
-            if res.get("success"):
-                self._persist_login(res)
-                self._log("token renovado via login()")
-                return True
+        if not passwd:
+            self.needs_sms = True
+            self.sms_pending_phone = user
+            self._log("sin passwd → necesita SMS")
+            return False, "needs_sms"
 
-        # 2) fallback: phone-only
-        self._log("login() falló, probando login_with_phone_only()")
-        res = self.auth.login_with_phone_only(user)
+        res = self.auth.login(user, passwd)
         if res.get("success"):
             self._persist_login(res)
-            self._log("token renovado via login_with_phone_only()")
-            return True
+            self._log("token renovado via login()")
+            return True, None
 
-        raise RuntimeError(f"No se pudo renovar el token: {res}")
+        # login falló (passwd caducado o inválido) → pedir SMS nuevo
+        self.needs_sms = True
+        self.sms_pending_phone = user
+        self._log(f"login() falló ({res.get('http')}) → necesita SMS")
+        return False, "needs_sms"
 
     def _persist_login(self, res):
         self.data["token"] = res["token"]
         self.data["expire_time"] = res["expire_time"]
-        # actualizar phone del JWT si falta
         if not self.data.get("phone"):
             from .auth import _jwt_payload
             p = _jwt_payload(res["token"])
@@ -114,3 +122,46 @@ class SessionStore:
             if p.get("toDusId"):
                 self.data["todus_id"] = p["toDusId"]
         self.save()
+
+    # ── SMS flow ──
+    def request_sms(self):
+        """Llama reserve() → envía SMS. Marca needs_sms=True."""
+        if not self.auth:
+            return False, {"error": "sin auth"}
+        user = self.username()
+        if not user:
+            return False, {"error": "sin username"}
+        r = self.auth.reserve(user)
+        if r.status_code != 200:
+            return False, {"http": r.status_code, "body": r.text[:200]}
+        self.needs_sms = True
+        self.sms_pending_phone = user
+        return True, {"sent_to": user}
+
+    def finish_sms(self, code: str):
+        """
+        Completa el register con el código SMS y hace login.
+        Retorna (True, {"passwd", "token"}) o (False, error_dict).
+        """
+        if not self.auth:
+            return False, {"error": "sin auth"}
+        user = self.username()
+        if not user:
+            return False, {"error": "sin username"}
+        info = self.auth.register(user, code)
+        if "error" in info:
+            return False, info
+        passwd = info.get("passwd", "")
+        if not passwd:
+            return False, {"error": "no passwd in response"}
+        self.data["passwd"] = passwd
+        self.data["token"] = ""
+        self.data["expire_time"] = 0
+        self.needs_sms = False
+        self.save()
+
+        res = self.auth.login(user, passwd)
+        if res.get("success"):
+            self._persist_login(res)
+            return True, {"passwd": passwd, "token": res["token"]}
+        return False, res

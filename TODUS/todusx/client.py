@@ -1,5 +1,5 @@
 # todusx/client.py
-"""ToDusClient — fachada unificada con auto-refresh y progress."""
+"""ToDusClient — fachada unificada con auto-refresh, SMS flow y progress."""
 import os
 import time
 
@@ -27,7 +27,6 @@ def _detect_kind(path):
 
 
 def _wrap_verbose_cb(progress_callback, verbose_progress, tag="UPLOAD"):
-    """Devuelve un callback envuelto que imprime % cada 5% si verbose_progress=True."""
     if not verbose_progress and progress_callback is None:
         return None
     if verbose_progress and progress_callback is None:
@@ -70,25 +69,60 @@ class ToDusClient:
         auth = ToDusAuth(verbose=verbose)
         store = SessionStore(path, auth=auth, verbose=verbose)
         store.data["username"] = username
+        store.data.setdefault("phone", username)
         if passwd:
             store.data["passwd"] = passwd
         store.save()
         return cls(store, verbose=verbose)
 
+    # ── SMS flow ──
+    def needs_sms(self) -> bool:
+        return self.store.needs_sms
+
+    def request_sms(self):
+        self.store.auth = self.auth
+        return self.store.request_sms()
+
+    def finish_sms(self, code: str):
+        self.store.auth = self.auth
+        ok, info = self.store.finish_sms(code)
+        if ok:
+            self.auth.token = self.store.token()
+            self.auth.username = self.store.username()
+            self.auth.passwd = self.store.passwd()
+        return ok, info
+
     # ── gestión de token ──
     def ensure_token(self):
-        """Garantiza token válido (auto-renueva si hace falta)."""
+        """
+        Garantiza token. NO lanza si falla: marca needs_sms y retorna "".
+        """
         self.store.auth = self.auth
-        self.store.refresh_if_needed()
+        ok, err = self.store.refresh_if_needed()
         self.auth.token = self.store.token()
         self.auth.username = self.store.username()
+        if ok:
+            return self.auth.token
+        if err == "needs_sms":
+            print("[CLIENT] ⚠ Falta passwd → necesita SMS")
+        else:
+            print(f"[CLIENT] ⚠ No se pudo renovar token: {err}")
         return self.auth.token
 
     def ensure_session(self):
-        """Token válido + conexión XMPP activa."""
-        self.ensure_token()
+        """
+        Intenta tener token + XMPP. NO lanza: retorna None si falla.
+        El caller debe verificar needs_sms() y pedir SMS.
+        """
+        tok = self.ensure_token()
+        if not tok:
+            return None
         if self.xmpp is None or self.xmpp.sock is None:
-            self._open_xmpp()
+            try:
+                self._open_xmpp()
+            except Exception as e:
+                print(f"[CLIENT] XMPP falló: {e}")
+                return None
         return self.xmpp
 
     def _open_xmpp(self):
@@ -100,13 +134,9 @@ class ToDusClient:
     # ── upload ──
     def upload_file(self, path, kind=None, progress_callback=None,
                     verbose_progress: bool = False):
-        """
-        Sube archivo y devuelve {put_url, get_url, name, size, kind}.
-
-        progress_callback(uploaded, total) -> None
-        verbose_progress=True imprime porcentaje cada 5%.
-        """
-        self.ensure_session()
+        xmpp = self.ensure_session()
+        if xmpp is None:
+            raise RuntimeError("Sesión ToDus no disponible (necesita SMS o login)")
         if kind is None:
             kind = _detect_kind(path)
         size = os.path.getsize(path)
@@ -125,13 +155,16 @@ class ToDusClient:
 
     # ── download ──
     def resolve_download_url(self, bare_url):
-        self.ensure_session()
+        xmpp = self.ensure_session()
+        if xmpp is None:
+            raise RuntimeError("Sesión ToDus no disponible")
         return _up.get_real_download_url(self.xmpp, bare_url)
 
     def download_file(self, bare_url, out_path, progress_callback=None,
                       verbose_progress: bool = True):
-        """Descarga archivo completo (GetUrlIQ + GET con progress)."""
-        self.ensure_session()
+        xmpp = self.ensure_session()
+        if xmpp is None:
+            raise RuntimeError("Sesión ToDus no disponible")
         cb = _wrap_verbose_cb(progress_callback, verbose_progress, "DOWNLOAD")
         return _up.download_file(
             bare_url, out_path, self.xmpp,
@@ -140,11 +173,12 @@ class ToDusClient:
 
     # ── canales ──
     def list_channels(self):
-        self.ensure_session()
+        xmpp = self.ensure_session()
+        if xmpp is None:
+            raise RuntimeError("Sesión ToDus no disponible")
         return _pub.list_my_channels(self.xmpp)
 
     def ensure_channel(self, name="PythonChannel", link_prefix="py"):
-        """Devuelve el primer canal o crea uno."""
         channels = self.list_channels()
         if channels:
             return f"{channels[0]}@ch"
@@ -155,7 +189,9 @@ class ToDusClient:
         return f"{ch_id}@ch"
 
     def publish(self, channel_jid, publ_xml):
-        self.ensure_session()
+        xmpp = self.ensure_session()
+        if xmpp is None:
+            raise RuntimeError("Sesión ToDus no disponible")
         return _pub.publish_iq(self.xmpp, channel_jid, publ_xml)
 
     # ── combos ──
@@ -163,8 +199,9 @@ class ToDusClient:
                            kind=None, msg_type="c", duration=0,
                            width=0, height=0, progress_callback=None,
                            verbose_progress: bool = False):
-        """Sube archivo y lo publica en canal (con progress)."""
-        self.ensure_session()
+        xmpp = self.ensure_session()
+        if xmpp is None:
+            raise RuntimeError("Sesión ToDus no disponible")
         if channel_jid is None:
             channel_jid = self.ensure_channel()
         up = self.upload_file(
@@ -184,7 +221,9 @@ class ToDusClient:
         return res
 
     def publish_text(self, channel_jid, text, msg_type="c"):
-        self.ensure_session()
+        xmpp = self.ensure_session()
+        if xmpp is None:
+            raise RuntimeError("Sesión ToDus no disponible")
         return self.publish(channel_jid, _pub.build_text_msg(channel_jid, text, msg_type))
 
     # ── cierre ──

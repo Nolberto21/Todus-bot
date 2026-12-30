@@ -1,18 +1,18 @@
 name: Ejecutar Bot ToDus
 
 on:
-  #schedule:
-    #- cron: '45 */5 * * *'
+  # schedule:
+  #   - cron: '45 0,6,12,18 * * *'   # cada 6h: 00:45, 06:45, 12:45, 18:45 UTC
   workflow_dispatch:
 
 concurrency:
   group: todus-bot
-  cancel-in-progress: true
+  cancel-in-progress: false   # ← NO cancelar el job en curso
 
 jobs:
   run-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 350    # ← 5h50m (margen con el límite de 6h)
 
     steps:
       - name: Clonar repositorio
@@ -24,20 +24,50 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
           cache-dependency-path: TODUS/requirements.txt
-          
+
       - name: Instalar dependencias
         run: |
           python -m pip install --upgrade pip
           pip install -r TODUS/requirements.txt
+          # TgCrypto: acelera descifrado AES de Telegram, reduce timeouts
+          pip install TgCrypto || echo "TgCrypto no disponible (opcional)"
+
+      - name: Restaurar caché (session, DB, storage, credentials)
+        uses: actions/cache@v4
+        with:
+          path: |
+            TODUS/todus_bot_session.session
+            TODUS/todus_bot_session.session-journal
+            TODUS/users.db
+            TODUS/todusx_credentials.json
+            TODUS/TODUS/storage
+          key: todus-bot-cache-${{ github.run_id }}
+          restore-keys: |
+            todus-bot-cache-
 
       - name: Iniciar el Bot
+        working-directory: TODUS
         env:
+          # ── Obligatorios ──
           API_ID: ${{ secrets.API_ID }}
           API_HASH: ${{ secrets.API_HASH }}
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ADMIN_IDS: ${{ secrets.ADMIN_IDS }}
+
+          # ── ToDus: solo el número ──
           TODUS_PHONE: ${{ secrets.TODUS_PHONE }}
-          TODUS_PASSWORD: ${{ secrets.TODUS_PASSWORD }}
+          # TODUS_PASSWORD: ya NO es necesario (el SMS lo obtiene y guarda)
+
+          # ── Canal (opcionales) ──
+          # TODUS_CHANNEL_NAME: ${{ secrets.TODUS_CHANNEL_NAME }}
+          # TODUS_CHANNEL_LINK: ${{ secrets.TODUS_CHANNEL_LINK }}
+          # TODUS_CHANNEL_DESC: ${{ secrets.TODUS_CHANNEL_DESC }}
+          # TODUS_CHANNEL_PUBLIC: ${{ secrets.TODUS_CHANNEL_PUBLIC }}
+          # TODUS_CHANNEL_CAPTION: ${{ secrets.TODUS_CHANNEL_CAPTION }}
+
+          # ── Límites (opcionales) ──
+          # MAX_FILE_SIZE_MB: ${{ secrets.MAX_FILE_SIZE_MB }}
+          # DAILY_QUOTA_MB: ${{ secrets.DAILY_QUOTA_MB }}
+          # ROOT_PREFIX: ${{ secrets.ROOT_PREFIX }}
         run: |
-          cd TODUS
           python bot.py

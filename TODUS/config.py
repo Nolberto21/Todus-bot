@@ -114,7 +114,7 @@ MAX_FILE_BYTES = _int_secret(
 ) * 1024 * 1024
 
 AUTO_RECOVERY_ENABLED = _bool_secret(
-    "AUTO_RECOVERY_ENABLED", "Bot", "auto_recovery_enabled", True
+    "AUTO_RECOVERY_ENABLED", "Bot", "auto_recovery_enabled", False
 )
 AUTO_RECOVERY_INTERVAL = _int_secret(
     "AUTO_RECOVERY_INTERVAL_MINUTES", "Bot", "auto_recovery_interval_minutes", 60

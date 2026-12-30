@@ -24,22 +24,28 @@ _bot_loop = None
 def _register_sms_handler(app):
     """
     Handler que intercepta mensajes del ADMIN cuando el flujo SMS está activo.
-    Sin filtros rígidos: valida todo en el cuerpo del handler.
-    """
-    print(f"[SMS] _register_sms_handler registrado (ADMIN_ID={ADMIN_ID})")
 
-    @app.on_message(filters.private)
+    IMPORTANTE: se registra en group=1 para que se ejecute SIEMPRE después
+    de los handlers de group=0 (commands, downloads, callbacks), evitando
+    que el text_handler de downloads.py consuma el update antes de que
+    sms_handler pueda verlo.
+    """
+    print(f"[SMS] _register_sms_handler registrado (ADMIN_ID={ADMIN_ID}, group=1)")
+
+    @app.on_message(filters.private, group=1)
     async def sms_handler(client, message: Message):
         user_id = message.from_user.id if message.from_user else 0
         text = (message.text or "").strip() if message.text else ""
-        print(f"[SMS] recibido: user={user_id} text={text!r} active={SMS_FLOW.get('active')}")
+        print(f"[SMS] HANDLER disparado: user={user_id} text={text!r} active={SMS_FLOW.get('active')}")
 
         # 1. Solo del admin
         if user_id != ADMIN_ID:
+            print(f"[SMS] no es admin ({user_id} != {ADMIN_ID})")
             return
 
         # 2. Solo si el flujo está activo
         if not SMS_FLOW.get("active"):
+            print(f"[SMS] SMS_FLOW.active=False, ignorando")
             return
 
         # 3. Comando cancel
@@ -59,7 +65,7 @@ def _register_sms_handler(app):
             return
 
         # 5. Procesar
-        print(f"[SMS] procesando código: {text}")
+        print(f"[SMS] ✅ procesando código: {text}")
         await message.reply_text("📨 Código recibido. Registrando...")
         try:
             ok, info = todus.finish_sms(text)

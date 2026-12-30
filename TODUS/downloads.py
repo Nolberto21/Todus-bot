@@ -357,9 +357,10 @@ def register_downloads(app):
         & filters.incoming
     )
     async def text_handler(client, message: Message):
-		from state import SMS_FLOW
-		if SMS_FLOW.get("active"):
-			return
+        from state import SMS_FLOW
+        if SMS_FLOW.get("active"):
+            return
+
         user_id = message.from_user.id
 
         touch_user(

@@ -48,6 +48,29 @@ from utils import (
 )
 
 
+RETRYABLE_ERRORS = (
+    # tamaño incompleto (lógica original)
+    "tamaño remoto",
+    "más pequeño",
+    "menor que",
+    "incompleta",
+    # red / conexión
+    "timed out",
+    "timeout",
+    "connecttimeout",
+    "max retries",
+    "connection refused",
+)
+
+NET_ERROR_MARKERS = (
+    "timed out",
+    "timeout",
+    "connecttimeout",
+    "max retries",
+    "connection refused",
+)
+
+
 class _EditableStatus:
     def __init__(self, client, chat_id, message):
         self.client = client
@@ -285,6 +308,7 @@ async def process_and_upload(
                     percent = state["percent"]
 
                 now = time.time()
+                elapsed = now - start_time
 
                 if now - last_time >= 1.0:
                     state["speed"] = (
@@ -295,26 +319,52 @@ async def process_and_upload(
 
                 speed = state["speed"]
 
-                eta_text = "—"
-                if speed > 1024:
-                    eta_text = format_eta(
-                        max(0, total - uploaded) / speed
-                    )
+                # ─── Fase de conexión: aún no hay bytes ───
+                if uploaded == 0 and elapsed >= 8:
+                    if elapsed >= 120:
+                        warn = (
+                            "⚠️ El servidor no responde tras "
+                            f"{int(elapsed)}s. Posible bloqueo de red."
+                        )
+                    elif elapsed >= 60:
+                        warn = "⚠️ Conexión lenta. Verificando red..."
+                    else:
+                        warn = "_Estableciendo conexión con el servidor S3..._"
 
-                try:
-                    await status_msg.edit_text(
-                        f"⬆️ Subiendo a ToDus...\n"
-                        f"📄 `{shown_name}`\n"
-                        f"`{make_progress_bar(percent)}` {percent:.1f}%\n"
-                        f"📦 {format_size(uploaded)} / "
-                        f"{format_size(file_size)}\n"
-                        f"🚀 {format_speed(speed)}\n"
-                        f"⏳ ETA: {eta_text}\n"
-                        f"🌐 Host: `{active_host}`",
-                        reply_markup=get_cancel_keyboard(cancel_id),
-                    )
-                except Exception:
-                    pass
+                    try:
+                        await status_msg.edit_text(
+                            f"🔌 Conectando con ToDus...\n"
+                            f"📄 `{shown_name}`\n"
+                            f"📦 {format_size(file_size)}\n"
+                            f"⏱️ Tiempo: {int(elapsed)}s\n"
+                            f"🌐 Host: `{active_host}`\n"
+                            f"{warn}",
+                            reply_markup=get_cancel_keyboard(cancel_id),
+                        )
+                    except Exception:
+                        pass
+                else:
+                    # ─── Fase normal de subida ───
+                    eta_text = "—"
+                    if speed > 1024:
+                        eta_text = format_eta(
+                            max(0, total - uploaded) / speed
+                        )
+
+                    try:
+                        await status_msg.edit_text(
+                            f"⬆️ Subiendo a ToDus...\n"
+                            f"📄 `{shown_name}`\n"
+                            f"`{make_progress_bar(percent)}` {percent:.1f}%\n"
+                            f"📦 {format_size(uploaded)} / "
+                            f"{format_size(file_size)}\n"
+                            f"🚀 {format_speed(speed)}\n"
+                            f"⏳ ETA: {eta_text}\n"
+                            f"🌐 Host: `{active_host}`",
+                            reply_markup=get_cancel_keyboard(cancel_id),
+                        )
+                    except Exception:
+                        pass
 
                 await asyncio.sleep(2)
 
@@ -336,25 +386,30 @@ async def process_and_upload(
                 and retry < 2
                 and any(
                     word in (result.error or "").lower()
-                    for word in (
-                        "tamaño remoto",
-                        "más pequeño",
-                        "menor que",
-                        "incompleta",
-                    )
+                    for word in RETRYABLE_ERRORS
                 )
             ):
                 retry += 1
 
+                is_net_error = any(
+                    w in (result.error or "").lower()
+                    for w in NET_ERROR_MARKERS
+                )
+
                 try:
                     await status_msg.edit_text(
-                        f"⚠️ La subida quedó más pequeña que el original.\n"
-                        f"🔄 Reintentando ({retry}/2)...\n"
-                        f"📄 `{shown_name}`",
+                        f"⚠️ Falló el intento ({retry}/2). "
+                        f"Reintentando...\n"
+                        f"📄 `{shown_name}`\n"
+                        f"_Motivo: {str(result.error)[:120]}_",
                         reply_markup=get_cancel_keyboard(cancel_id),
                     )
                 except Exception:
                     pass
+
+                # Pequeña espera extra si fue error de red
+                if is_net_error:
+                    await asyncio.sleep(5)
 
                 result = await _run_blocking(
                     todus.upload_to_user,
@@ -487,10 +542,30 @@ async def process_and_upload(
                     ),
                 )
             else:
-                await status_msg.edit_text(
-                    f"❌ Error al subir a ToDus: {result.error}",
-                    reply_markup=None,
-                )
+                raw_err = result.error or "Error desconocido"
+                low = raw_err.lower()
+
+                if any(k in low for k in (
+                    "timed out", "timeout", "connecttimeout",
+                )):
+                    friendly = (
+                        "⏱️ *Tiempo de conexión agotado*\n"
+                        "El servidor S3 de ToDus (`s3.todus.cu`) "
+                        "no respondió.\n\n"
+                        "• Puede ser un bloqueo de red desde el "
+                        "servidor del bot.\n"
+                        "• O que ToDus esté caído temporalmente.\n\n"
+                        "Intenta de nuevo en unos minutos."
+                    )
+                elif "max retries" in low or "connection refused" in low:
+                    friendly = (
+                        "🔌 *No se pudo conectar al servidor de ToDus*\n"
+                        "Verifica la conectividad de red del bot."
+                    )
+                else:
+                    friendly = f"❌ Error al subir a ToDus:\n`{raw_err}`"
+
+                await status_msg.edit_text(friendly, reply_markup=None)
 
     except asyncio.CancelledError:
         try:

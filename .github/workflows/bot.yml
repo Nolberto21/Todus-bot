@@ -36,7 +36,6 @@ jobs:
           API_HASH: ${{ secrets.API_HASH }}
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ADMIN_IDS: ${{ secrets.ADMIN_IDS }}
-          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
           TODUS_PHONE: ${{ secrets.TODUS_PHONE }}
           TODUS_PASSWORD: ${{ secrets.TODUS_PASSWORD }}
         run: |

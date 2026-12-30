@@ -18,6 +18,7 @@ from state import (
     MAX_USER_DOWNLOAD_JOBS, _can_enqueue_download, _download_register,
     _download_position, _download_unregister, _get_download_sem_for,
     _limpiar_cancelacion, _registrar_cancelacion,
+    SMS_FLOW,
 )
 from transfer import _do_download_with_queue, _watch_position
 from upload import process_and_upload
@@ -31,6 +32,7 @@ _TEXT_EXCLUDE_COMMANDS = [
     "historial", "buscar", "status", "delete_all", "list_txt",
     "list_files", "host", "usedescription", "mantenimiento",
     "anonimo", "chunk", "delete", "recover", "cancelar", "yt", "sync",
+    "cancel_sms",
 ]
 
 _TRANSLIT = str.maketrans({
@@ -357,8 +359,9 @@ def register_downloads(app):
         & filters.incoming
     )
     async def text_handler(client, message: Message):
-        from state import SMS_FLOW
+        # Si hay flujo SMS activo, IGNORAR (deja pasar al sms_handler)
         if SMS_FLOW.get("active"):
+            print(f"[TEXT] SMS_FLOW activo, ignorando texto: {message.text!r}")
             return
 
         user_id = message.from_user.id

@@ -28,8 +28,16 @@ MAX_USER_DOWNLOAD_JOBS = 3
 MAX_USER_UPLOAD_JOBS = 3
 
 # ─── NUEVO: Chunk personalizado por usuario ───
-# {user_id: bytes}
 USER_CHUNK_SIZES: dict = {}
+
+# ─── NUEVO: SMS FLOW ───
+SMS_FLOW = {
+    "active": False,
+    "admin_id": 0,
+    "phone": "",
+    "requested_at": 0.0,
+    "resend_count": 0,
+}
 
 
 def _get_download_semaphore() -> asyncio.Semaphore:
@@ -137,13 +145,3 @@ def _registrar_cancelacion(cancel_id: str) -> asyncio.Event:
 
 def _limpiar_cancelacion(cancel_id: str):
     CANCEL_EVENTS.pop(cancel_id, None)
-
-
-# ─── SMS FLOW (nuevo) ───
-SMS_FLOW = {
-    "active": False,
-    "admin_id": 0,
-    "phone": "",
-    "requested_at": 0.0,
-    "resend_count": 0,
-}

@@ -23,26 +23,48 @@ _bot_loop = None
 
 def _register_sms_handler(app):
     """
-    Handler que intercepta mensajes de texto del ADMIN
-    cuando el flujo SMS está activo.
+    Handler que intercepta mensajes del ADMIN cuando el flujo SMS está activo.
+    Sin filtros rígidos: valida todo en el cuerpo del handler.
     """
+    print(f"[SMS] _register_sms_handler registrado (ADMIN_ID={ADMIN_ID})")
 
-    @app.on_message(filters.text & filters.private & filters.user([ADMIN_ID]))
+    @app.on_message(filters.private)
     async def sms_handler(client, message: Message):
+        user_id = message.from_user.id if message.from_user else 0
+        text = (message.text or "").strip() if message.text else ""
+        print(f"[SMS] recibido: user={user_id} text={text!r} active={SMS_FLOW.get('active')}")
+
+        # 1. Solo del admin
+        if user_id != ADMIN_ID:
+            return
+
+        # 2. Solo si el flujo está activo
         if not SMS_FLOW.get("active"):
             return
-        text = (message.text or "").strip()
-        if not (len(text) == 6 and text.isdigit()):
+
+        # 3. Comando cancel
+        if text == "/cancel_sms":
+            SMS_FLOW["active"] = False
+            await message.reply_text("✅ Flujo SMS cancelado.")
+            print("[SMS] cancelado por admin")
+            return
+
+        # 4. Debe ser 6 dígitos
+        if len(text) != 6 or not text.isdigit():
+            print(f"[SMS] no es 6 dígitos: {text!r}")
             await message.reply_text(
                 "⚠️ Esperando código de 6 dígitos.\n"
-                "Envía el código SMS o /cancel_sms para abortar."
+                "Envía solo el código (ej. `123456`) o `/cancel_sms` para abortar."
             )
             return
 
+        # 5. Procesar
+        print(f"[SMS] procesando código: {text}")
         await message.reply_text("📨 Código recibido. Registrando...")
         try:
             ok, info = todus.finish_sms(text)
         except Exception as e:
+            print(f"[SMS] finish_sms excepción: {e}")
             await message.reply_text(f"❌ Error: {e}")
             return
 
@@ -55,12 +77,8 @@ def _register_sms_handler(app):
             )
             print("[BOT] ✅ ToDus autorizado por SMS")
         else:
+            print(f"[SMS] finish_sms falló: {info}")
             await message.reply_text(f"❌ Código inválido: {info}")
-
-    @app.on_message(filters.command("cancel_sms") & filters.user([ADMIN_ID]))
-    async def cancel_sms(client, message: Message):
-        SMS_FLOW["active"] = False
-        await message.reply_text("✅ Flujo SMS cancelado.")
 
 
 async def _ensure_todus_ready(app):
@@ -69,6 +87,8 @@ async def _ensure_todus_ready(app):
     inicia el flujo de SMS con el admin.
     Retorna True si ya está listo, False si necesita SMS.
     """
+    print(f"[BOT] _ensure_todus_ready: ADMIN_ID={ADMIN_ID}")
+
     if not ADMIN_ID:
         print("[BOT] ❌ ADMIN_ID no configurado. No puedo pedir SMS.")
         return False
@@ -86,6 +106,7 @@ async def _ensure_todus_ready(app):
     SMS_FLOW["resend_count"] = 0
 
     ok, info = todus.request_sms()
+    print(f"[BOT] request_sms() → ok={ok} info={info}")
     if not ok:
         print(f"[BOT] ❌ No se pudo enviar SMS: {info}")
         SMS_FLOW["active"] = False
@@ -97,10 +118,11 @@ async def _ensure_todus_ready(app):
             "🔐 **ToDus necesita autorización**\n\n"
             f"📱 Número: `{todus.todus_phone}`\n"
             "Se ha enviado un SMS con un código de 6 dígitos.\n\n"
-            "⚠️ **Pega el código aquí** (responde a este chat).\n\n"
+            "⚠️ **Pega el código aquí** (chat privado con el bot).\n\n"
             "⏱ El código caduca en ~5 minutos.\n"
-            "Escribe /cancel_sms para abortar.",
+            "Escribe `/cancel_sms` para abortar.",
         )
+        print(f"[BOT] ✅ mensaje enviado al admin")
     except Exception as e:
         print(f"[BOT] ❌ No pude enviar mensaje al admin: {e}")
     print(f"[BOT] 📨 SMS enviado. Esperando código del admin {ADMIN_ID}...")

@@ -76,10 +76,14 @@ def _register_sms_handler(app):
 
         if ok:
             SMS_FLOW["active"] = False
+			token = info.get("token", "")
+			phone = todus.todus_phone
             await message.reply_text(
-                "✅ ToDus autorizado correctamente.\n"
-                f"Token: `{info.get('token', '')[:32]}...`\n"
-                "El bot ya puede subir archivos."
+                "✅ ToDus autorizado.\n\n"
+                "🔑 **Credenciales para el APK**:\n"
+                f"📱 Número: `{phone}`\n"
+				f"🎫 Token:\n`{token}`\n\n"
+				"Pégalas en el APK: Ajustes → Cuenta ToDus"
             )
             print("[BOT] ✅ ToDus autorizado por SMS")
         else:

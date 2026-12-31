@@ -73,7 +73,11 @@ def put_url(xmpp, size: int, file_type: int) -> tuple[str, str]:
     m_put = re.search(r"put='([^']+)'", text)
     m_get = re.search(r"get='([^']+)'", text)
     if not m_put or not m_get:
-        raise RuntimeError(f"PutUrlIQ sin put/get: {text[:300]}")
+        raise RuntimeError(
+			f"PutUrlIQ sin put/get:\n"
+			f"--- text ---\n{text[:500]!r}\n"
+			f"--- raw iq ---\n{raw_xml[:1000]!r}"
+			)
     return (
         m_put.group(1).replace("&amp;", "&"),
         m_get.group(1).replace("&amp;", "&"),

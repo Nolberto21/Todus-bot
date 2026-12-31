@@ -60,6 +60,8 @@ RETRYABLE_ERRORS = (
     "connecttimeout",
     "max retries",
     "connection refused",
+	"sin put/get",
+	"puturl",
 )
 
 NET_ERROR_MARKERS = (
@@ -401,15 +403,15 @@ async def process_and_upload(
                         f"⚠️ Falló el intento ({retry}/2). "
                         f"Reintentando...\n"
                         f"📄 `{shown_name}`\n"
-                        f"_Motivo: {str(result.error)[:120]}_",
+                        f"_Motivo: {str(result.error)[:220]}_",
                         reply_markup=get_cancel_keyboard(cancel_id),
                     )
                 except Exception:
                     pass
 
                 # Pequeña espera extra si fue error de red
-                if is_net_error:
-                    await asyncio.sleep(5)
+                if is_net_error or "sin put/get" in (result.error or "").lower():
+                    await asyncio.sleep(10)
 
                 result = await _run_blocking(
                     todus.upload_to_user,
@@ -515,7 +517,7 @@ async def process_and_upload(
                         )
                     if extra.get("url_hash"):
                         h = extra["url_hash"]
-                        info_parts.append(f"🔑 Hash: `{h[:16]}…`")
+                        info_parts.append(f"🔑 Hash: `{h[:26]}…`")
                     if info_parts:
                         todus_info_lines = "\n".join(info_parts) + "\n"
 

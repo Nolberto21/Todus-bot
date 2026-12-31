@@ -117,12 +117,26 @@ class ToDusClient:
         tok = self.ensure_token()
         if not tok:
             return None
-        if self.xmpp is None or self.xmpp.sock is None:
+
+        need_reconnect = (
+            self.xmpp is None
+            or not self.xmpp.is_alive()
+            or self.xmpp.token != tok
+        )
+
+        if need_reconnect:
             try:
+                if self.xmpp is not None:
+                    try:
+                        self.xmpp.close()
+                    except Exception:
+                        pass
                 self._open_xmpp()
             except Exception as e:
                 print(f"[CLIENT] XMPP falló: {e}")
+                self.xmpp = None
                 return None
+
         return self.xmpp
 
     def _open_xmpp(self):

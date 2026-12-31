@@ -1,14 +1,29 @@
 # todusx/xmpp.py
-"""Cliente XMPP raw (TLS directo + SASL PLAIN con JWT)."""
+"""Cliente XMPP raw (TLS directo + SASL PLAIN con JWT).
+
+Incluye:
+  • Keepalive por whitespace cada KEEPALIVE_INTERVAL s (evita el idle timeout
+    del servidor, que es lo que mataba la sesión y provocaba
+    'PutUrlIQ sin put/get' con text vacío).
+  • Buffer de recepción persistente (no se pierde data entre IQ e IQ).
+  • Detección de socket muerto (EOF / OSError) → XMPPDisconnected.
+  • is_alive() para que el cliente decida reconectar.
+"""
 import base64
 import re
 import socket
 import ssl
+import threading
 import time
 
 XMPP_HOST = "im.todus.cu"
 XMPP_PORT = 1756
 XMPP_DOMAIN = "im.todus.cu"
+KEEPALIVE_INTERVAL = 30.0  # segundos (el APK usa ~30-60)
+
+
+class XMPPDisconnected(RuntimeError):
+    """El socket se cayó (EOF/RST). Hay que reconectar."""
 
 
 def _log(tag, msg=""):
@@ -24,26 +39,50 @@ class XMPPClient:
         self.sock = None
         self.sid = None
         self.jid = ""
+        self._dead = False
+        self._buf = b""
+        self._io_lock = threading.RLock()
+        self._keepalive_stop = threading.Event()
+        self._keepalive_thread = None
 
+    # ── estado ──
+    def is_alive(self) -> bool:
+        return self.sock is not None and not self._dead
+
+    # ── recepción ──
     def _recv_until(self, marker, timeout=15.0):
+        """Lee hasta que `marker` aparezca en el buffer. Devuelve todo lo
+        acumulado y vacía el buffer. Si el socket da EOF lanza
+        XMPPDisconnected. NO adquiere el lock: el caller lo hace."""
+        if self.sock is None or self._dead:
+            raise XMPPDisconnected("socket cerrado")
         self.sock.settimeout(0.5)
-        buf = b""
         deadline = time.time() + timeout
         while time.time() < deadline:
+            if marker in self._buf:
+                out = self._buf
+                self._buf = b""
+                return out
             try:
                 chunk = self.sock.recv(8192)
                 if not chunk:
-                    break
-                buf += chunk
-                if marker in buf:
-                    break
+                    self._dead = True
+                    raise XMPPDisconnected("socket EOF")
+                self._buf += chunk
             except socket.timeout:
                 continue
-            except OSError:
-                break
-        return buf
+            except OSError as e:
+                self._dead = True
+                raise XMPPDisconnected(f"socket error: {e}")
+        out = self._buf
+        self._buf = b""
+        return out
 
+    # ── conexión ──
     def connect(self):
+        self._dead = False
+        self._buf = b""
+
         raw = socket.create_connection((XMPP_HOST, XMPP_PORT), timeout=10)
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
@@ -68,6 +107,7 @@ class XMPPClient:
         )
         r = self._recv_until(b"<ok xmlns='x2'", timeout=10)
         if b"<ok" not in r:
+            self._dead = True
             raise RuntimeError(f"SASL falló: {r[:200]!r}")
 
         # stream restart
@@ -103,7 +143,41 @@ class XMPPClient:
         except socket.timeout:
             pass
 
+        # keepalive
+        self._start_keepalive()
+
+    # ── keepalive ──
+    def _start_keepalive(self):
+        self._keepalive_stop.clear()
+        self._keepalive_thread = threading.Thread(
+            target=self._keepalive_loop, daemon=True,
+        )
+        self._keepalive_thread.start()
+
+    def _keepalive_loop(self):
+        while not self._keepalive_stop.wait(KEEPALIVE_INTERVAL):
+            if self._dead or self.sock is None:
+                break
+            try:
+                with self._io_lock:
+                    if self._dead or self.sock is None:
+                        break
+                    # whitespace: ignorado por el servidor, resetea idle timer
+                    self.sock.sendall(b" ")
+            except Exception:
+                self._dead = True
+                break
+
+    # ── cierre ──
     def close(self):
+        self._keepalive_stop.set()
+        if self._keepalive_thread is not None:
+            try:
+                self._keepalive_thread.join(timeout=2)
+            except Exception:
+                pass
+            self._keepalive_thread = None
+
         if self.sock:
             try:
                 self.sock.sendall(b"</stream:stream>")
@@ -113,16 +187,32 @@ class XMPPClient:
                 self.sock.close()
             except Exception:
                 pass
-            self.sock = None
+        self.sock = None
+        self._dead = True
 
+    # ── envío ──
     def send_raw(self, xml: str):
-        self.sock.sendall(xml.encode())
+        with self._io_lock:
+            if self._dead or self.sock is None:
+                raise XMPPDisconnected("socket cerrado")
+            try:
+                self.sock.sendall(xml.encode())
+            except OSError as e:
+                self._dead = True
+                raise XMPPDisconnected(f"sendall: {e}")
 
     def send_iq(self, xml: str, marker: bytes, timeout=20) -> bytes:
-        if self.verbose:
-            _log("SEND", xml[:200])
-        self.sock.sendall(xml.encode())
-        r = self._recv_until(marker, timeout=timeout)
-        if self.verbose:
-            _log("RECV", r.decode(errors="replace")[:300])
-        return r
+        with self._io_lock:
+            if self._dead or self.sock is None:
+                raise XMPPDisconnected("socket cerrado")
+            if self.verbose:
+                _log("SEND", xml[:200])
+            try:
+                self.sock.sendall(xml.encode())
+            except OSError as e:
+                self._dead = True
+                raise XMPPDisconnected(f"sendall: {e}")
+            r = self._recv_until(marker, timeout=timeout)
+            if self.verbose:
+                _log("RECV", r.decode(errors="replace")[:300])
+            return r

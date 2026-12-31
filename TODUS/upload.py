@@ -49,7 +49,7 @@ from utils import (
 
 
 RETRYABLE_ERRORS = (
-    # tamaño incompleto (lógica original)
+    # tamaño incompleto
     "tamaño remoto",
     "más pequeño",
     "menor que",
@@ -60,8 +60,13 @@ RETRYABLE_ERRORS = (
     "connecttimeout",
     "max retries",
     "connection refused",
-	"sin put/get",
-	"puturl",
+    # XMPP caído / put_url vacío (nuevo)
+    "sin put/get",
+    "puturl",
+    "xmppdisconnected",
+    "socket eof",
+    "socket cerrado",
+    "socket error",
 )
 
 NET_ERROR_MARKERS = (
